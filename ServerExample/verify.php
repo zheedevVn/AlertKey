@@ -1,33 +1,52 @@
 <?php
 /**
  * ServerExample/verify.php
- * API kiểm tra Server Key + UDID + IP gửi lên từ AlertKey framework.
+ * API xác thực Key + UDID + IP có ký HMAC-SHA256 chống giả mạo và trả về dynamic payload.
  */
 header('Content-Type: application/json; charset=utf-8');
 
-$input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
-$key  = trim($input['key'] ?? '');
-$udid = trim($input['udid'] ?? '');
-$ip   = trim($input['ip'] ?? ($_SERVER['REMOTE_ADDR'] ?? ''));
+$HMAC_SECRET = 'THAY_BANG_SECRET_KEY_CUA_BAN_64_KY_TU';
 
-if ($key === '' || $udid === '' || $ip === '') {
+$input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+$key   = trim($input['key'] ?? '');
+$udid  = trim($input['udid'] ?? '');
+$ip    = trim($input['ip'] ?? ($_SERVER['REMOTE_ADDR'] ?? ''));
+$ts    = (int)($input['ts'] ?? 0);
+$nonce = trim($input['nonce'] ?? '');
+$sig   = trim($input['sig'] ?? '');
+
+if ($key === '' || $udid === '' || $ip === '' || $ts === 0 || $nonce === '') {
     http_response_code(400);
-    echo json_encode(['ok' => false, 'message' => 'Thiếu key, udid hoặc ip']);
+    echo json_encode(['ok' => false, 'message' => 'Thiếu tham số xác thực']);
     exit;
 }
 
-// Ví dụ danh sách key hợp lệ (thực tế bạn truy vấn DB MySQL/SQLite tại đây)
+// 1. Chống Replay Attack (quá 60 giây từ lúc gửi là từ chối)
+if (abs(time() - $ts) > 60) {
+    http_response_code(403);
+    echo json_encode(['ok' => false, 'message' => 'Yêu cầu đã hết hạn']);
+    exit;
+}
+
+// 2. Kiểm tra chữ ký HMAC-SHA256 của client
+$expectedSig = hash_hmac('sha256', "{$key}|{$udid}|{$ip}|{$ts}|{$nonce}", $HMAC_SECRET);
+if (!hash_equals($expectedSig, $sig)) {
+    http_response_code(403);
+    echo json_encode(['ok' => false, 'message' => 'Chữ ký không hợp lệ']);
+    exit;
+}
+
+// 3. Kiểm tra key & khóa UDID chống gian lận (thực tế truy vấn MySQL/Redis)
 $validKeys = [
     'VIP-2026-0001' => ['bound_udid' => '', 'expired' => '2027-12-31'],
 ];
 
 if (!isset($validKeys[$key])) {
     http_response_code(403);
-    echo json_encode(['ok' => false, 'message' => 'Key không tồn tại hoặc đã hết hạn']);
+    echo json_encode(['ok' => false, 'message' => 'Key không tồn tại hoặc hết hạn']);
     exit;
 }
 
-// Chống chia sẻ key / gian lận: khóa key theo UDID đầu tiên kích hoạt
 $bound = $validKeys[$key]['bound_udid'];
 if ($bound !== '' && $bound !== $udid) {
     http_response_code(403);
@@ -35,9 +54,20 @@ if ($bound !== '' && $bound !== $udid) {
     exit;
 }
 
+// 4. Ký phản hồi & trả về dynamic payload (offsets/config) để app chỉ chạy khi qua cổng server
+$respTs  = time();
+$respSig = hash_hmac('sha256', "1|{$udid}|{$nonce}|{$respTs}", $HMAC_SECRET);
+
 echo json_encode([
-    'ok' => true,
+    'ok'      => true,
     'message' => 'Chúc bạn chơi game vui vẻ',
-    'udid' => $udid,
-    'ip' => $ip
+    'ts'      => $respTs,
+    'sig'     => $respSig,
+    'payload' => [
+        'session_token' => bin2hex(random_bytes(16)),
+        'offsets' => [
+            'feature_a' => '0x104A2B0',
+            'feature_b' => '0x108C410'
+        ]
+    ]
 ]);

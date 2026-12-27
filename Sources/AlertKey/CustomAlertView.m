@@ -1,7 +1,10 @@
 #import "CustomAlertView.h"
+#import "AlertKeySecurity.h"
+#import <CommonCrypto/CommonDigest.h>
 #import <Security/Security.h>
 #import <ifaddrs.h>
 #import <arpa/inet.h>
+#import <objc/runtime.h>
 #import <stdlib.h>
 
 static NSString * const kSavedServerKeyDefaultsKey = @"CustomAlertFramework_SavedServerKey";
@@ -10,6 +13,60 @@ static NSString * const kKeychainUDIDAccount = @"profile_udid";
 
 @class CustomAlertOverlayController;
 static __weak CustomAlertOverlayController *sActiveController = nil;
+
+#pragma mark - SSL Pinning Delegate
+
+@interface AlertKeyPinningDelegate : NSObject <NSURLSessionDelegate>
+@property (nonatomic, copy, nullable) NSArray<NSString *> *pinnedSHA256List;
+@end
+
+@implementation AlertKeyPinningDelegate
+
+- (void)URLSession:(NSURLSession *)session
+didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
+ completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential * _Nullable))completionHandler {
+    if (self.pinnedSHA256List.count == 0 ||
+        ![challenge.protectionSpace.authenticationMethod isEqualToString:NSURLAuthenticationMethodServerTrust]) {
+        completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+        return;
+    }
+
+    SecTrustRef serverTrust = challenge.protectionSpace.serverTrust;
+    if (!serverTrust) {
+        completionHandler(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
+        return;
+    }
+
+    CFErrorRef err = NULL;
+    if (!SecTrustEvaluateWithError(serverTrust, &err)) {
+        if (err) CFRelease(err);
+        completionHandler(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
+        return;
+    }
+
+    CFArrayRef certChain = SecTrustCopyCertificateChain(serverTrust);
+    BOOL matched = NO;
+    if (certChain && CFArrayGetCount(certChain) > 0) {
+        SecCertificateRef leaf = (SecCertificateRef)CFArrayGetValueAtIndex(certChain, 0);
+        NSData *certData = (__bridge_transfer NSData *)SecCertificateCopyData(leaf);
+        uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256(certData.bytes, (CC_LONG)certData.length, digest);
+        NSData *hashData = [NSData dataWithBytes:digest length:CC_SHA256_DIGEST_LENGTH];
+        NSString *b64 = [hashData base64EncodedStringWithOptions:0];
+        matched = [self.pinnedSHA256List containsObject:b64];
+    }
+    if (certChain) CFRelease(certChain);
+
+    if (matched) {
+        completionHandler(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:serverTrust]);
+    } else {
+        completionHandler(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
+    }
+}
+
+@end
+
+#pragma mark - Overlay Controller
 
 @interface CustomAlertOverlayController : UIViewController
 @property (nonatomic, strong) UIWindow *overlayWindow;
@@ -31,7 +88,6 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
 @property (nonatomic, strong) UIView *deviceInfoBox;
 @property (nonatomic, strong) UILabel *ipValueLabel;
 @property (nonatomic, strong) UILabel *udidValueLabel;
-@property (nonatomic, strong) UILabel *clipboardHintLabel;
 @property (nonatomic, strong) UITextField *keyField;
 @property (nonatomic, strong) UILabel *errorLabel;
 @property (nonatomic, strong) UIView *divider;
@@ -42,9 +98,14 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
 @property (nonatomic, copy) NSString *keyTitle;
 @property (nonatomic, copy, nullable) NSString *keyPlaceholder;
 @property (nonatomic, strong) NSURL *udidProfileURL;
+@property (nonatomic, strong, nullable) NSURL *verifyAPIURL;
+@property (nonatomic, copy, nullable) NSString *hmacSecret;
+@property (nonatomic, copy, nullable) NSArray<NSString *> *pinnedCertSHA256List;
+@property (nonatomic, assign) BOOL enableAntiTamper;
 @property (nonatomic, assign) BOOL autoLoadSavedKey;
-@property (nonatomic, copy) void (^onVerified)(NSString *serverKey, NSString *udid, NSString *ipAddress);
+@property (nonatomic, copy) void (^onVerified)(NSString *serverKey, NSString *udid, NSString *ipAddress, NSDictionary * _Nullable serverPayload);
 
+@property (nonatomic, strong, nullable) AlertKeyPinningDelegate *pinningDelegate;
 @property (nonatomic, copy) NSString *resolvedUDID;
 @property (nonatomic, copy) NSString *resolvedIP;
 
@@ -70,6 +131,13 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
     UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
     [generator prepare];
     [generator impactOccurred];
+}
+
+- (BOOL)verifyEnvironmentIntegrity {
+    if (!self.enableAntiTamper) return YES;
+    Method m = class_getClassMethod([CustomAlertView class], @selector(showSecuredKeyOverlayWithTitle:message:keyTitle:keyPlaceholder:udidProfileURL:verifyAPIURL:hmacSecret:pinnedCertSHA256List:enableAntiTamper:timeoutSeconds:autoLoadSavedKey:onVerified:));
+    void *imp = m ? (void *)method_getImplementation(m) : NULL;
+    return ak_run_integrity_checks(true, (void *)&ak_run_integrity_checks, imp);
 }
 
 #pragma mark - Keychain UDID & IP
@@ -142,7 +210,17 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
 }
 
 - (void)fetchPublicIPWithCompletion:(void (^)(NSString * _Nullable ip))completion {
-    NSURL *url = [NSURL URLWithString:@"https://api.ipify.org?format=json"];
+    // "https://api.ipify.org?format=json" XORed with 0x22 + i*7
+    const uint8_t encUrl[] = {
+        0x4a, 0x5d, 0x44, 0x47, 0x4d, 0x7f, 0x63, 0x7c, 0x3b, 0x11, 0x01, 0x41,
+        0x1f, 0x0d, 0xed, 0xed, 0xeb, 0xb7, 0xcf, 0xd5, 0xc9, 0x8a, 0xda, 0xac,
+        0xb8, 0xbc, 0xb9, 0xab, 0xdb, 0x87, 0x87, 0x94, 0x6c
+    };
+    char urlBuf[40];
+    ak_xor_decode(encUrl, sizeof(encUrl), 0x22, urlBuf);
+    NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:urlBuf]];
+    ak_secure_zero(urlBuf, sizeof(urlBuf));
+
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
     cfg.timeoutIntervalForRequest = 4.0;
     NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg];
@@ -204,11 +282,11 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
 }
 
 - (UIView *)buildClockLoaderView {
-    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 42, 42)];
     container.translatesAutoresizingMaskIntoConstraints = NO;
 
-    UIBezierPath *circlePath = [UIBezierPath bezierPathWithArcCenter:CGPointMake(22, 22)
-                                                             radius:19
+    UIBezierPath *circlePath = [UIBezierPath bezierPathWithArcCenter:CGPointMake(21, 21)
+                                                             radius:18
                                                          startAngle:-M_PI_2
                                                            endAngle:M_PI * 1.5
                                                           clockwise:YES];
@@ -314,15 +392,9 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
         [deviceStack.bottomAnchor constraintEqualToAnchor:self.deviceInfoBox.bottomAnchor]
     ]];
 
-    self.clipboardHintLabel = [UILabel new];
-    self.clipboardHintLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.clipboardHintLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
-    self.clipboardHintLabel.textAlignment = NSTextAlignmentCenter;
-    self.clipboardHintLabel.hidden = YES;
-
     self.keyField = [UITextField new];
     self.keyField.translatesAutoresizingMaskIntoConstraints = NO;
-    self.keyField.placeholder = self.keyPlaceholder ?: @"Nhập key thủ công...";
+    self.keyField.placeholder = self.keyPlaceholder ?: @"Key...";
     self.keyField.secureTextEntry = YES;
     self.keyField.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.keyField.autocorrectionType = UITextAutocorrectionTypeNo;
@@ -349,7 +421,7 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
 
     self.errorLabel = [UILabel new];
     self.errorLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.errorLabel.text = @"Key không được để trống.";
+    self.errorLabel.text = @"Key không hợp lệ";
     self.errorLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
     self.errorLabel.textColor = [UIColor systemRedColor];
     self.errorLabel.textAlignment = NSTextAlignmentCenter;
@@ -374,7 +446,6 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
         self.titleLabel,
         self.messageLabel,
         self.deviceInfoBox,
-        self.clipboardHintLabel,
         self.keyField,
         self.errorLabel
     ]];
@@ -391,10 +462,10 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
     self.progressWidthConstraint = [self.progressFill.widthAnchor constraintEqualToAnchor:self.progressTrack.widthAnchor multiplier:1.0];
     self.cardCenterYConstraint = [self.cardView.centerYAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerYAnchor];
 
-    NSLayoutConstraint *maxWidth = [self.cardView.widthAnchor constraintLessThanOrEqualToConstant:300];
+    NSLayoutConstraint *maxWidth = [self.cardView.widthAnchor constraintLessThanOrEqualToConstant:288];
     NSLayoutConstraint *leadingMargin = [self.cardView.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:20];
     NSLayoutConstraint *trailingMargin = [self.cardView.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-20];
-    NSLayoutConstraint *prefWidth = [self.cardView.widthAnchor constraintEqualToConstant:288];
+    NSLayoutConstraint *prefWidth = [self.cardView.widthAnchor constraintEqualToConstant:272];
     prefWidth.priority = UILayoutPriorityDefaultHigh;
 
     [NSLayoutConstraint activateConstraints:@[
@@ -405,8 +476,8 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
         trailingMargin,
         prefWidth,
 
-        [self.clockView.widthAnchor constraintEqualToConstant:44],
-        [self.clockView.heightAnchor constraintEqualToConstant:44],
+        [self.clockView.widthAnchor constraintEqualToConstant:42],
+        [self.clockView.heightAnchor constraintEqualToConstant:42],
         [self.clockView.centerXAnchor constraintEqualToAnchor:clockWrapper.centerXAnchor],
         [self.clockView.topAnchor constraintEqualToAnchor:clockWrapper.topAnchor],
         [self.clockView.bottomAnchor constraintEqualToAnchor:clockWrapper.bottomAnchor],
@@ -484,12 +555,15 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
     [self.countdownTimer invalidate];
     self.countdownTimer = nil;
 
+    if (![self verifyEnvironmentIntegrity]) {
+        exit(0);
+    }
+
     self.clockView.superview.hidden = NO;
     self.countdownPill.hidden = YES;
     self.progressTrack.hidden = YES;
     self.deviceInfoBox.hidden = YES;
     self.keyField.hidden = YES;
-    self.clipboardHintLabel.hidden = YES;
     self.errorLabel.hidden = YES;
     self.divider.hidden = YES;
     self.actionsStack.hidden = YES;
@@ -497,9 +571,8 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
     NSString *savedUDID = [CustomAlertOverlayController fetchSavedProfileUDID];
     self.resolvedUDID = savedUDID ?: @"";
 
-    self.titleLabel.text = @"Đang Auto Load...";
-    self.messageLabel.hidden = NO;
-    self.messageLabel.text = (self.resolvedUDID.length > 0) ? @"Đang tự điền UDID..." : @"Đang lấy IP thiết bị";
+    self.titleLabel.text = @"Đang tải...";
+    self.messageLabel.hidden = YES;
 
     [UIView animateWithDuration:0.3 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5 options:0 animations:^{
         self.cardView.alpha = 1;
@@ -508,13 +581,13 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
 
     [self fetchPublicIPWithCompletion:^(NSString * _Nullable ip) {
         self.resolvedIP = ip ?: @"";
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (self.resolvedIP.length == 0) {
                 exit(0);
             }
             NSString *savedKey = [[NSUserDefaults standardUserDefaults] stringForKey:kSavedServerKeyDefaultsKey];
             if (self.autoLoadSavedKey && savedKey.length > 0 && self.resolvedUDID.length > 0) {
-                [self dismissAndCompleteWithKey:savedKey];
+                [self verifyAndUnlockWithKey:savedKey];
             } else {
                 [self showDeviceIdentificationStep];
             }
@@ -528,14 +601,12 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
     self.progressTrack.hidden = YES;
     self.deviceInfoBox.hidden = NO;
     self.keyField.hidden = YES;
-    self.clipboardHintLabel.hidden = YES;
     self.errorLabel.hidden = YES;
     self.divider.hidden = NO;
     self.actionsStack.hidden = NO;
 
-    self.titleLabel.text = @"Xác thực thiết bị";
-    self.messageLabel.hidden = NO;
-    self.messageLabel.text = @"Bắt buộc lấy IP & UDID chống gian lận";
+    self.titleLabel.text = @"Thiết bị";
+    self.messageLabel.hidden = YES;
     self.ipValueLabel.text = self.resolvedIP;
 
     BOOL hasUDID = (self.resolvedUDID.length > 0);
@@ -569,9 +640,8 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
     self.actionsStack.hidden = NO;
 
     self.titleLabel.text = self.alertTitle;
-    self.messageLabel.hidden = NO;
+    self.messageLabel.hidden = (self.alertMessage.length == 0);
     self.messageLabel.text = self.alertMessage;
-    self.clipboardHintLabel.hidden = YES;
     self.keyField.hidden = YES;
     self.errorLabel.hidden = YES;
     [self.keyField resignFirstResponder];
@@ -591,18 +661,9 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
     self.messageLabel.hidden = YES;
     self.keyField.hidden = NO;
     self.errorLabel.hidden = YES;
-    self.clipboardHintLabel.hidden = NO;
 
     NSString *clip = [[UIPasteboard generalPasteboard].string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (clip.length > 0) {
-        self.keyField.text = clip;
-        self.clipboardHintLabel.text = @"Đã tự dán từ Clipboard";
-        self.clipboardHintLabel.textColor = [UIColor systemGreenColor];
-    } else {
-        self.keyField.text = @"";
-        self.clipboardHintLabel.text = @"Clipboard trống — nhập tay";
-        self.clipboardHintLabel.textColor = [UIColor secondaryLabelColor];
-    }
+    self.keyField.text = (clip.length > 0) ? clip : @"";
 
     [self clearActions];
     __weak typeof(self) weakSelf = self;
@@ -621,22 +682,112 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
 - (void)handleSaveKey {
     NSString *trimmed = [self.keyField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) {
+        self.errorLabel.text = @"Key không được để trống";
         self.errorLabel.hidden = NO;
         self.keyField.layer.borderColor = [UIColor systemRedColor].CGColor;
         return;
     }
 
-    [[NSUserDefaults standardUserDefaults] setObject:trimmed forKey:kSavedServerKeyDefaultsKey];
-    [[NSUserDefaults standardUserDefaults] synchronize];
+    if (![self verifyEnvironmentIntegrity]) {
+        exit(0);
+    }
 
-    [self.countdownTimer invalidate];
-    self.countdownTimer = nil;
     [self.keyField resignFirstResponder];
-
-    [self dismissAndCompleteWithKey:trimmed];
+    [self verifyAndUnlockWithKey:trimmed];
 }
 
-- (void)dismissAndCompleteWithKey:(NSString *)serverKey {
+- (void)verifyAndUnlockWithKey:(NSString *)serverKey {
+    if (!self.verifyAPIURL) {
+        [[NSUserDefaults standardUserDefaults] setObject:serverKey forKey:kSavedServerKeyDefaultsKey];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+        [self.countdownTimer invalidate];
+        self.countdownTimer = nil;
+        [self dismissAndCompleteWithKey:serverKey payload:nil];
+        return;
+    }
+
+    self.clockView.superview.hidden = NO;
+    self.keyField.hidden = YES;
+    self.errorLabel.hidden = YES;
+    self.divider.hidden = YES;
+    self.actionsStack.hidden = YES;
+    self.titleLabel.text = @"Đang xác thực...";
+
+    long long ts = (long long)[[NSDate date] timeIntervalSince1970];
+    NSString *nonce = [[NSUUID UUID] UUIDString];
+    NSString *udid = self.resolvedUDID ?: @"";
+    NSString *ip = self.resolvedIP ?: @"";
+
+    NSString *signBase = [NSString stringWithFormat:@"%@|%@|%@|%lld|%@", serverKey, udid, ip, ts, nonce];
+    char sigHex[65] = {0};
+    if (self.hmacSecret.length > 0) {
+        const char *sec = self.hmacSecret.UTF8String;
+        const char *msg = signBase.UTF8String;
+        ak_hmac_sha256_hex(sec, strlen(sec), msg, strlen(msg), sigHex);
+    }
+
+    NSDictionary *body = @{
+        @"key": serverKey,
+        @"udid": udid,
+        @"ip": ip,
+        @"ts": @(ts),
+        @"nonce": nonce,
+        @"sig": [NSString stringWithUTF8String:sigHex]
+    };
+
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:self.verifyAPIURL];
+    req.HTTPMethod = @"POST";
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+
+    self.pinningDelegate = [AlertKeyPinningDelegate new];
+    self.pinningDelegate.pinnedSHA256List = self.pinnedCertSHA256List;
+
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.timeoutIntervalForRequest = 8.0;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg delegate:self.pinningDelegate delegateQueue:nil];
+
+    __weak typeof(self) weakSelf = self;
+    [[session dataTaskWithRequest:req completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+        NSDictionary *json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        BOOL ok = [json isKindOfClass:[NSDictionary class]] && [json[@"ok"] boolValue];
+
+        // Verify server response HMAC signature if hmacSecret is set
+        if (ok && weakSelf.hmacSecret.length > 0) {
+            NSString *respSig = [json[@"sig"] isKindOfClass:[NSString class]] ? json[@"sig"] : @"";
+            NSString *respTs = json[@"ts"] ? [NSString stringWithFormat:@"%@", json[@"ts"]] : @"";
+            NSString *respBase = [NSString stringWithFormat:@"1|%@|%@|%@", udid, nonce, respTs];
+            char expectedHex[65] = {0};
+            ak_hmac_sha256_hex(weakSelf.hmacSecret.UTF8String, strlen(weakSelf.hmacSecret.UTF8String),
+                               respBase.UTF8String, strlen(respBase.UTF8String), expectedHex);
+            if (respSig.length != 64 || !ak_const_time_eq(respSig.UTF8String, expectedHex, 64)) {
+                ok = NO;
+            }
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (ok) {
+                [[NSUserDefaults standardUserDefaults] setObject:serverKey forKey:kSavedServerKeyDefaultsKey];
+                [[NSUserDefaults standardUserDefaults] synchronize];
+                [weakSelf.countdownTimer invalidate];
+                weakSelf.countdownTimer = nil;
+                NSDictionary *payload = [json[@"payload"] isKindOfClass:[NSDictionary class]] ? json[@"payload"] : nil;
+                [weakSelf dismissAndCompleteWithKey:serverKey payload:payload];
+            } else {
+                [CustomAlertView clearSavedServerKey];
+                weakSelf.clockView.superview.hidden = YES;
+                weakSelf.divider.hidden = NO;
+                weakSelf.actionsStack.hidden = NO;
+                [weakSelf showKeyInputStep];
+                weakSelf.errorLabel.text = [json[@"message"] isKindOfClass:[NSString class]] ? json[@"message"] : @"Xác thực thất bại";
+                weakSelf.errorLabel.hidden = NO;
+                if (!weakSelf.countdownTimer) [weakSelf startCountdown];
+            }
+        });
+    }] resume];
+}
+
+- (void)dismissAndCompleteWithKey:(NSString *)serverKey payload:(nullable NSDictionary *)payload {
     [UIView animateWithDuration:0.22 animations:^{
         self.view.alpha = 0;
         self.cardView.transform = CGAffineTransformMakeScale(0.95, 0.95);
@@ -644,7 +795,7 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
         self.overlayWindow.hidden = YES;
         self.overlayWindow = nil;
         if (self.onVerified) {
-            self.onVerified(serverKey, self.resolvedUDID ?: @"", self.resolvedIP ?: @"");
+            self.onVerified(serverKey, self.resolvedUDID ?: @"", self.resolvedIP ?: @"", payload);
         }
     }];
 }
@@ -700,14 +851,18 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
 
 @implementation CustomAlertView
 
-+ (void)showMandatoryKeyOverlayWithTitle:(NSString *)alertTitle
-                                 message:(NSString *)alertMessage
-                                keyTitle:(NSString *)keyTitle
-                          keyPlaceholder:(nullable NSString *)keyPlaceholder
-                          udidProfileURL:(NSURL *)udidProfileURL
-                          timeoutSeconds:(NSInteger)timeoutSeconds
-                        autoLoadSavedKey:(BOOL)autoLoadSavedKey
-                              onVerified:(void (^)(NSString *serverKey, NSString *udid, NSString *ipAddress))onVerified {
++ (void)showSecuredKeyOverlayWithTitle:(NSString *)alertTitle
+                               message:(NSString *)alertMessage
+                              keyTitle:(NSString *)keyTitle
+                        keyPlaceholder:(nullable NSString *)keyPlaceholder
+                        udidProfileURL:(NSURL *)udidProfileURL
+                          verifyAPIURL:(nullable NSURL *)verifyAPIURL
+                            hmacSecret:(nullable NSString *)hmacSecret
+                  pinnedCertSHA256List:(nullable NSArray<NSString *> *)pinnedCertSHA256List
+                      enableAntiTamper:(BOOL)enableAntiTamper
+                        timeoutSeconds:(NSInteger)timeoutSeconds
+                      autoLoadSavedKey:(BOOL)autoLoadSavedKey
+                            onVerified:(void (^)(NSString *serverKey, NSString *udid, NSString *ipAddress, NSDictionary * _Nullable serverPayload))onVerified {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindowScene *activeScene = nil;
         for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -734,12 +889,40 @@ static __weak CustomAlertOverlayController *sActiveController = nil;
         vc.keyTitle = keyTitle;
         vc.keyPlaceholder = keyPlaceholder;
         vc.udidProfileURL = udidProfileURL;
+        vc.verifyAPIURL = verifyAPIURL;
+        vc.hmacSecret = hmacSecret;
+        vc.pinnedCertSHA256List = pinnedCertSHA256List;
+        vc.enableAntiTamper = enableAntiTamper;
         vc.autoLoadSavedKey = autoLoadSavedKey;
         vc.onVerified = onVerified;
 
         window.rootViewController = vc;
         [window makeKeyAndVisible];
     });
+}
+
++ (void)showMandatoryKeyOverlayWithTitle:(NSString *)alertTitle
+                                 message:(NSString *)alertMessage
+                                keyTitle:(NSString *)keyTitle
+                          keyPlaceholder:(nullable NSString *)keyPlaceholder
+                          udidProfileURL:(NSURL *)udidProfileURL
+                          timeoutSeconds:(NSInteger)timeoutSeconds
+                        autoLoadSavedKey:(BOOL)autoLoadSavedKey
+                              onVerified:(void (^)(NSString *serverKey, NSString *udid, NSString *ipAddress))onVerified {
+    [self showSecuredKeyOverlayWithTitle:alertTitle
+                                 message:alertMessage
+                                keyTitle:keyTitle
+                          keyPlaceholder:keyPlaceholder
+                          udidProfileURL:udidProfileURL
+                            verifyAPIURL:nil
+                              hmacSecret:nil
+                    pinnedCertSHA256List:nil
+                        enableAntiTamper:NO
+                          timeoutSeconds:timeoutSeconds
+                        autoLoadSavedKey:autoLoadSavedKey
+                              onVerified:^(NSString *serverKey, NSString *udid, NSString *ipAddress, NSDictionary * _Nullable serverPayload) {
+        if (onVerified) onVerified(serverKey, udid, ipAddress);
+    }];
 }
 
 + (BOOL)handleOpenURL:(NSURL *)url {

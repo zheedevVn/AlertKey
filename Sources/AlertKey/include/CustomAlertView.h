@@ -4,8 +4,21 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface CustomAlertView : UIView
 
-/// Hiển thị overlay kính bóng phủ toàn màn hình (hỗ trợ cả Dọc & Ngang):
-/// Auto Load (vòng xoay) -> Tự lấy IP + Get UDID qua Safari (.mobileconfig) -> Quay lại app tự Auto Load & điền UDID -> Alert đếm ngược -> Nhập Key (ưu tiên Clipboard).
+/// Phiên bản đầy đủ: tích hợp Anti-Debug, Anti-Frida/Hook, SSL Pinning, và ký HMAC-SHA256 + nhận dynamic payload từ Server.
++ (void)showSecuredKeyOverlayWithTitle:(NSString *)alertTitle
+                               message:(NSString *)alertMessage
+                              keyTitle:(NSString *)keyTitle
+                        keyPlaceholder:(nullable NSString *)keyPlaceholder
+                        udidProfileURL:(NSURL *)udidProfileURL
+                          verifyAPIURL:(nullable NSURL *)verifyAPIURL
+                            hmacSecret:(nullable NSString *)hmacSecret
+                  pinnedCertSHA256List:(nullable NSArray<NSString *> *)pinnedCertSHA256List
+                      enableAntiTamper:(BOOL)enableAntiTamper
+                        timeoutSeconds:(NSInteger)timeoutSeconds
+                      autoLoadSavedKey:(BOOL)autoLoadSavedKey
+                            onVerified:(void (^)(NSString *serverKey, NSString *udid, NSString *ipAddress, NSDictionary * _Nullable serverPayload))onVerified;
+
+/// Phiên bản cơ bản (tự xử lý gửi server trong callback onVerified).
 + (void)showMandatoryKeyOverlayWithTitle:(NSString *)alertTitle
                                  message:(NSString *)alertMessage
                                 keyTitle:(NSString *)keyTitle
