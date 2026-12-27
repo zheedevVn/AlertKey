@@ -1,8 +1,10 @@
 #include "AlertKeySecurity.h"
+#include <CommonCrypto/CommonCryptor.h>
 #include <CommonCrypto/CommonHMAC.h>
 #include <TargetConditionals.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
@@ -119,4 +121,84 @@ bool ak_const_time_eq(const char *a, const char *b, size_t len) {
         diff |= (uint8_t)a[i] ^ (uint8_t)b[i];
     }
     return diff == 0;
+}
+
+static int ak_hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static bool ak_hex_to_bytes(const char *hex, uint8_t *out, size_t out_len) {
+    if (!hex || strlen(hex) != out_len * 2) return false;
+    for (size_t i = 0; i < out_len; i++) {
+        int hi = ak_hex_nibble(hex[i * 2]);
+        int lo = ak_hex_nibble(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out[i] = (uint8_t)((hi << 4) | lo);
+    }
+    return true;
+}
+
+bool ak_aes256_decrypt_raw(const uint8_t *raw, size_t raw_len,
+                           const char *key_hex,
+                           uint8_t **out_plain, size_t *out_len) {
+    // [16B IV][32B HMAC-SHA256][Ciphertext >= 16B]
+    if (!raw || raw_len < 64 || !key_hex || !out_plain || !out_len) return false;
+
+    uint8_t key[32];
+    if (!ak_hex_to_bytes(key_hex, key, 32)) return false;
+
+    const uint8_t *iv = raw;
+    const uint8_t *mac = raw + 16;
+    const uint8_t *ct = raw + 48;
+    size_t ct_len = raw_len - 48;
+
+    // Verify HMAC-SHA256(key, IV || Ciphertext) before decrypting
+    uint8_t expected_mac[CC_SHA256_DIGEST_LENGTH];
+    CCHmacContext ctx;
+    CCHmacInit(&ctx, kCCHmacAlgSHA256, key, 32);
+    CCHmacUpdate(&ctx, iv, 16);
+    CCHmacUpdate(&ctx, ct, ct_len);
+    CCHmacFinal(&ctx, expected_mac);
+
+    bool mac_ok = ak_const_time_eq((const char *)mac, (const char *)expected_mac, 32);
+    ak_secure_zero(expected_mac, sizeof(expected_mac));
+    if (!mac_ok) {
+        ak_secure_zero(key, sizeof(key));
+        return false;
+    }
+
+    size_t buf_size = ct_len + kCCBlockSizeAES128;
+    uint8_t *plain = (uint8_t *)malloc(buf_size + 1);
+    if (!plain) {
+        ak_secure_zero(key, sizeof(key));
+        return false;
+    }
+
+    size_t num_bytes = 0;
+    CCCryptorStatus status = CCCrypt(kCCDecrypt,
+                                     kCCAlgorithmAES,
+                                     kCCOptionPKCS7Padding,
+                                     key,
+                                     32,
+                                     iv,
+                                     ct,
+                                     ct_len,
+                                     plain,
+                                     buf_size,
+                                     &num_bytes);
+    ak_secure_zero(key, sizeof(key));
+
+    if (status != kCCSuccess) {
+        ak_secure_zero(plain, buf_size);
+        free(plain);
+        return false;
+    }
+
+    plain[num_bytes] = '\0';
+    *out_plain = plain;
+    *out_len = num_bytes;
+    return true;
 }

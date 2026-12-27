@@ -13,6 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
                           verifyAPIURL:(nullable NSURL *)verifyAPIURL
                             hmacSecret:(nullable NSString *)hmacSecret
                   pinnedCertSHA256List:(nullable NSArray<NSString *> *)pinnedCertSHA256List
+                encryptedPayloadBase64:(nullable NSString *)encryptedPayloadBase64
                       enableAntiTamper:(BOOL)enableAntiTamper
                         timeoutSeconds:(NSInteger)timeoutSeconds
                       autoLoadSavedKey:(BOOL)autoLoadSavedKey

@@ -101,6 +101,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 @property (nonatomic, strong, nullable) NSURL *verifyAPIURL;
 @property (nonatomic, copy, nullable) NSString *hmacSecret;
 @property (nonatomic, copy, nullable) NSArray<NSString *> *pinnedCertSHA256List;
+@property (nonatomic, copy, nullable) NSString *encryptedPayloadBase64;
 @property (nonatomic, assign) BOOL enableAntiTamper;
 @property (nonatomic, assign) BOOL autoLoadSavedKey;
 @property (nonatomic, copy) void (^onVerified)(NSString *serverKey, NSString *udid, NSString *ipAddress, NSDictionary * _Nullable serverPayload);
@@ -765,14 +766,35 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
             }
         }
 
+        NSDictionary *finalPayload = [json[@"payload"] isKindOfClass:[NSDictionary class]] ? json[@"payload"] : nil;
+        if (ok && weakSelf.encryptedPayloadBase64.length > 0) {
+            NSString *decryptKeyHex = [json[@"decrypt_key"] isKindOfClass:[NSString class]] ? json[@"decrypt_key"] : @"";
+            NSData *rawEnc = [[NSData alloc] initWithBase64EncodedString:weakSelf.encryptedPayloadBase64 options:0];
+            uint8_t *plain = NULL;
+            size_t plainLen = 0;
+            if (rawEnc.length > 0 && decryptKeyHex.length == 64 &&
+                ak_aes256_decrypt_raw((const uint8_t *)rawEnc.bytes, rawEnc.length, decryptKeyHex.UTF8String, &plain, &plainLen)) {
+                NSData *plainData = [NSData dataWithBytes:plain length:plainLen];
+                ak_secure_zero(plain, plainLen);
+                free(plain);
+                NSDictionary *decryptedDict = [NSJSONSerialization JSONObjectWithData:plainData options:0 error:nil];
+                if ([decryptedDict isKindOfClass:[NSDictionary class]]) {
+                    finalPayload = decryptedDict;
+                } else {
+                    ok = NO;
+                }
+            } else {
+                ok = NO;
+            }
+        }
+
         dispatch_async(dispatch_get_main_queue(), ^{
             if (ok) {
                 [[NSUserDefaults standardUserDefaults] setObject:serverKey forKey:kSavedServerKeyDefaultsKey];
                 [[NSUserDefaults standardUserDefaults] synchronize];
                 [weakSelf.countdownTimer invalidate];
                 weakSelf.countdownTimer = nil;
-                NSDictionary *payload = [json[@"payload"] isKindOfClass:[NSDictionary class]] ? json[@"payload"] : nil;
-                [weakSelf dismissAndCompleteWithKey:serverKey payload:payload];
+                [weakSelf dismissAndCompleteWithKey:serverKey payload:finalPayload];
             } else {
                 [CustomAlertView clearSavedServerKey];
                 weakSelf.clockView.superview.hidden = YES;
@@ -859,6 +881,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
                           verifyAPIURL:(nullable NSURL *)verifyAPIURL
                             hmacSecret:(nullable NSString *)hmacSecret
                   pinnedCertSHA256List:(nullable NSArray<NSString *> *)pinnedCertSHA256List
+                encryptedPayloadBase64:(nullable NSString *)encryptedPayloadBase64
                       enableAntiTamper:(BOOL)enableAntiTamper
                         timeoutSeconds:(NSInteger)timeoutSeconds
                       autoLoadSavedKey:(BOOL)autoLoadSavedKey
@@ -892,6 +915,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
         vc.verifyAPIURL = verifyAPIURL;
         vc.hmacSecret = hmacSecret;
         vc.pinnedCertSHA256List = pinnedCertSHA256List;
+        vc.encryptedPayloadBase64 = encryptedPayloadBase64;
         vc.enableAntiTamper = enableAntiTamper;
         vc.autoLoadSavedKey = autoLoadSavedKey;
         vc.onVerified = onVerified;
@@ -917,6 +941,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
                             verifyAPIURL:nil
                               hmacSecret:nil
                     pinnedCertSHA256List:nil
+                  encryptedPayloadBase64:nil
                         enableAntiTamper:NO
                           timeoutSeconds:timeoutSeconds
                         autoLoadSavedKey:autoLoadSavedKey

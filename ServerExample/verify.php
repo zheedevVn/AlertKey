@@ -58,12 +58,15 @@ if ($bound !== '' && $bound !== $udid) {
 $respTs  = time();
 $respSig = hash_hmac('sha256', "1|{$udid}|{$nonce}|{$respTs}", $HMAC_SECRET);
 
+$DECRYPT_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'; // 64 hex chars từ Tools/encrypt_payload.py
+
 echo json_encode([
-    'ok'      => true,
-    'message' => 'Chúc bạn chơi game vui vẻ',
-    'ts'      => $respTs,
-    'sig'     => $respSig,
-    'payload' => [
+    'ok'          => true,
+    'message'     => 'Chúc bạn chơi game vui vẻ',
+    'ts'          => $respTs,
+    'sig'         => $respSig,
+    'decrypt_key' => $DECRYPT_KEY,
+    'payload'     => [
         'session_token' => bin2hex(random_bytes(16)),
         'offsets' => [
             'feature_a' => '0x104A2B0',

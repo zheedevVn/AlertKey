@@ -1,0 +1,75 @@
+name: Build iOS Framework & Dylib
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build AlertKey.framework & libAlertKey.dylib (arm64 iOS)
+        run: |
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          CC=$(xcrun --sdk iphoneos --find clang)
+
+          mkdir -p build/AlertKey.framework/Headers
+          mkdir -p build/dylib
+
+          cp Sources/AlertKey/include/*.h build/AlertKey.framework/Headers/
+
+          # 1. Build AlertKey.framework (arm64)
+          $CC -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 \
+            -fobjc-arc -fmodules -dynamiclib \
+            -install_name "@rpath/AlertKey.framework/AlertKey" \
+            -framework UIKit -framework Foundation -framework Security -framework QuartzCore \
+            -I Sources/AlertKey/include -I Sources/AlertKey \
+            Sources/AlertKey/AlertKeySecurity.c \
+            Sources/AlertKey/CustomAlertView.m \
+            -o build/AlertKey.framework/AlertKey
+
+          cat > build/AlertKey.framework/Info.plist << 'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key><string>AlertKey</string>
+            <key>CFBundleIdentifier</key><string>com.zheedevVn.AlertKey</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>AlertKey</string>
+            <key>CFBundlePackageType</key><string>FMWK</string>
+            <key>CFBundleShortVersionString</key><string>1.0.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>MinimumOSVersion</key><string>14.0</string>
+          </dict>
+          </plist>
+          EOF
+
+          # 2. Build standalone libAlertKey.dylib (arm64) for direct injection
+          $CC -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 \
+            -fobjc-arc -fmodules -dynamiclib \
+            -install_name "@executable_path/Frameworks/libAlertKey.dylib" \
+            -framework UIKit -framework Foundation -framework Security -framework QuartzCore \
+            -I Sources/AlertKey/include -I Sources/AlertKey \
+            Sources/AlertKey/AlertKeySecurity.c \
+            Sources/AlertKey/CustomAlertView.m \
+            -o build/dylib/libAlertKey.dylib
+
+          # Strip & ad-hoc codesign
+          xcrun strip -x build/AlertKey.framework/AlertKey
+          xcrun strip -x build/dylib/libAlertKey.dylib
+          codesign --force --sign - build/AlertKey.framework
+          codesign --force --sign - build/dylib/libAlertKey.dylib
+
+          ls -lh build/AlertKey.framework/AlertKey build/dylib/libAlertKey.dylib
+
+      - name: Upload AlertKey.framework & libAlertKey.dylib
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlertKey-iOS-arm64
+          path: |
+            build/AlertKey.framework
+            build/dylib/libAlertKey.dylib
