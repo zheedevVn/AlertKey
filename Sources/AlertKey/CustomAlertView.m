@@ -635,7 +635,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
     [self fetchPublicIPWithCompletion:^(NSString * _Nullable ip) {
         self.resolvedIP = ip ?: @"";
         CFTimeInterval elapsed = CACurrentMediaTime() - loadStart;
-        NSTimeInterval remainingWait = MAX(0.0, 1.45 - elapsed);
+        NSTimeInterval remainingWait = MAX(0.0, 3.0 - elapsed);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remainingWait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (self.resolvedIP.length == 0) {
                 exit(0);
