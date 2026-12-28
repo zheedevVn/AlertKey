@@ -887,11 +887,26 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
                       autoLoadSavedKey:(BOOL)autoLoadSavedKey
                             onVerified:(void (^)(NSString *serverKey, NSString *udid, NSString *ipAddress, NSDictionary * _Nullable serverPayload))onVerified {
     dispatch_async(dispatch_get_main_queue(), ^{
+        static UIWindow *sOverlayWindow = nil;
         UIWindowScene *activeScene = nil;
         for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if (scene.activationState == UISceneActivationStateForegroundActive && [scene isKindOfClass:[UIWindowScene class]]) {
-                activeScene = (UIWindowScene *)scene;
-                break;
+            if ([scene isKindOfClass:[UIWindowScene class]]) {
+                UIWindowScene *ws = (UIWindowScene *)scene;
+                if (ws.activationState == UISceneActivationStateForegroundActive) {
+                    activeScene = ws;
+                    break;
+                }
+                if (!activeScene && ws.activationState == UISceneActivationStateForegroundInactive) {
+                    activeScene = ws;
+                }
+            }
+        }
+        if (!activeScene) {
+            for (UIWindow *w in UIApplication.sharedApplication.windows) {
+                if (w.windowScene) {
+                    activeScene = w.windowScene;
+                    break;
+                }
             }
         }
 
@@ -901,6 +916,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 
         window.windowLevel = UIWindowLevelAlert + 100;
         window.backgroundColor = [UIColor clearColor];
+        sOverlayWindow = window;
 
         CustomAlertOverlayController *vc = [CustomAlertOverlayController new];
         sActiveController = vc;
