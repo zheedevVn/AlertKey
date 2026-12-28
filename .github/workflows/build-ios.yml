@@ -7,28 +7,39 @@ on:
 
 jobs:
   build-ios:
-    runs-on: macos-13
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Clang, LLD & iOS SDK (Theos)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+          git clone --depth=1 https://github.com/theos/sdks.git /tmp/sdks
+
       - name: Build AlertKey.framework & libAlertKey.dylib (arm64 iOS)
         run: |
-          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
-          CC=$(xcrun --sdk iphoneos --find clang)
-
-          mkdir -p build/AlertKey.framework/Headers
-          mkdir -p build/dylib
+          SDK_PATH="/tmp/sdks/iPhoneOS16.5.sdk"
+          mkdir -p build/obj build/AlertKey.framework/Headers build/dylib
 
           cp Sources/AlertKey/include/*.h build/AlertKey.framework/Headers/
 
-          # 1. Build AlertKey.framework (arm64)
-          $CC -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 \
-            -fobjc-arc -fmodules -dynamiclib \
-            -install_name "@rpath/AlertKey.framework/AlertKey" \
-            -framework UIKit -framework Foundation -framework Security -framework QuartzCore \
+          clang -target arm64-apple-ios14.0 -isysroot "$SDK_PATH" \
             -I Sources/AlertKey/include -I Sources/AlertKey \
-            Sources/AlertKey/AlertKeySecurity.c \
-            Sources/AlertKey/CustomAlertView.m \
+            -O2 -c Sources/AlertKey/AlertKeySecurity.c -o build/obj/AlertKeySecurity.o
+
+          clang -target arm64-apple-ios14.0 -isysroot "$SDK_PATH" \
+            -fobjc-arc -fmodules \
+            -I Sources/AlertKey/include -I Sources/AlertKey \
+            -O2 -c Sources/AlertKey/CustomAlertView.m -o build/obj/CustomAlertView.o
+
+          # 1. Link AlertKey.framework (arm64)
+          ld64.lld -dylib -arch arm64 -platform_version ios 14.0.0 16.5 \
+            -syslibroot "$SDK_PATH" \
+            -install_name "@rpath/AlertKey.framework/AlertKey" \
+            build/obj/AlertKeySecurity.o build/obj/CustomAlertView.o \
+            -framework UIKit -framework Foundation -framework Security -framework QuartzCore \
+            -lobjc -lSystem \
             -o build/AlertKey.framework/AlertKey
 
           cat > build/AlertKey.framework/Info.plist << 'EOF'
@@ -48,22 +59,16 @@ jobs:
           </plist>
           EOF
 
-          # 2. Build standalone libAlertKey.dylib (arm64) for direct injection
-          $CC -arch arm64 -isysroot "$SDK_PATH" -miphoneos-version-min=14.0 \
-            -fobjc-arc -fmodules -dynamiclib \
+          # 2. Link standalone libAlertKey.dylib (arm64) for direct injection
+          ld64.lld -dylib -arch arm64 -platform_version ios 14.0.0 16.5 \
+            -syslibroot "$SDK_PATH" \
             -install_name "@executable_path/Frameworks/libAlertKey.dylib" \
+            build/obj/AlertKeySecurity.o build/obj/CustomAlertView.o \
             -framework UIKit -framework Foundation -framework Security -framework QuartzCore \
-            -I Sources/AlertKey/include -I Sources/AlertKey \
-            Sources/AlertKey/AlertKeySecurity.c \
-            Sources/AlertKey/CustomAlertView.m \
+            -lobjc -lSystem \
             -o build/dylib/libAlertKey.dylib
 
-          # Strip & ad-hoc codesign
-          xcrun strip -x build/AlertKey.framework/AlertKey
-          xcrun strip -x build/dylib/libAlertKey.dylib
-          codesign --force --sign - build/AlertKey.framework
-          codesign --force --sign - build/dylib/libAlertKey.dylib
-
+          file build/AlertKey.framework/AlertKey build/dylib/libAlertKey.dylib
           ls -lh build/AlertKey.framework/AlertKey build/dylib/libAlertKey.dylib
 
       - name: Upload AlertKey.framework & libAlertKey.dylib
