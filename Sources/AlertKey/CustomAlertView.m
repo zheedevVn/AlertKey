@@ -293,37 +293,67 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 }
 
 - (UIView *)buildClockLoaderView {
-    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 42, 42)];
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 52, 52)];
     container.translatesAutoresizingMaskIntoConstraints = NO;
 
-    UIBezierPath *circlePath = [UIBezierPath bezierPathWithArcCenter:CGPointMake(21, 21)
-                                                             radius:18
+    UIBezierPath *haloPath = [UIBezierPath bezierPathWithArcCenter:CGPointMake(26, 26)
+                                                           radius:20
+                                                       startAngle:0
+                                                         endAngle:M_PI * 2
+                                                        clockwise:YES];
+    CAShapeLayer *haloLayer = [CAShapeLayer layer];
+    haloLayer.frame = container.bounds;
+    haloLayer.path = haloPath.CGPath;
+    haloLayer.strokeColor = [UIColor colorWithRed:0.28 green:0.65 blue:1.0 alpha:0.45].CGColor;
+    haloLayer.fillColor = UIColor.clearColor.CGColor;
+    haloLayer.lineWidth = 2.0;
+    [container.layer addSublayer:haloLayer];
+
+    CABasicAnimation *haloScale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    haloScale.fromValue = @0.85;
+    haloScale.toValue = @1.32;
+    CABasicAnimation *haloAlpha = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    haloAlpha.fromValue = @0.65;
+    haloAlpha.toValue = @0.0;
+    CAAnimationGroup *haloGroup = [CAAnimationGroup animation];
+    haloGroup.animations = @[haloScale, haloAlpha];
+    haloGroup.duration = 1.45;
+    haloGroup.repeatCount = HUGE_VALF;
+    haloGroup.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [haloLayer addAnimation:haloGroup forKey:@"haloPulse"];
+
+    UIBezierPath *circlePath = [UIBezierPath bezierPathWithArcCenter:CGPointMake(26, 26)
+                                                             radius:20
                                                          startAngle:-M_PI_2
                                                            endAngle:M_PI * 1.5
                                                           clockwise:YES];
 
     CAShapeLayer *trackLayer = [CAShapeLayer layer];
     trackLayer.path = circlePath.CGPath;
-    trackLayer.strokeColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.18].CGColor;
+    trackLayer.strokeColor = [UIColor colorWithRed:0.28 green:0.65 blue:1.0 alpha:0.18].CGColor;
     trackLayer.fillColor = UIColor.clearColor.CGColor;
-    trackLayer.lineWidth = 3.0;
+    trackLayer.lineWidth = 3.2;
     [container.layer addSublayer:trackLayer];
 
     CAShapeLayer *sweepLayer = [CAShapeLayer layer];
     sweepLayer.frame = container.bounds;
     sweepLayer.path = circlePath.CGPath;
-    sweepLayer.strokeColor = [UIColor systemBlueColor].CGColor;
+    sweepLayer.strokeColor = [UIColor colorWithRed:0.28 green:0.65 blue:1.0 alpha:1.0].CGColor;
     sweepLayer.fillColor = UIColor.clearColor.CGColor;
-    sweepLayer.lineWidth = 3.0;
+    sweepLayer.lineWidth = 3.4;
     sweepLayer.lineCap = kCALineCapRound;
     sweepLayer.strokeStart = 0.0;
-    sweepLayer.strokeEnd = 0.28;
+    sweepLayer.strokeEnd = 0.34;
+    sweepLayer.shadowColor = [UIColor colorWithRed:0.28 green:0.65 blue:1.0 alpha:1.0].CGColor;
+    sweepLayer.shadowRadius = 6.0;
+    sweepLayer.shadowOpacity = 0.75;
+    sweepLayer.shadowOffset = CGSizeZero;
     [container.layer addSublayer:sweepLayer];
 
     CABasicAnimation *spin = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
     spin.fromValue = @0;
     spin.toValue = @(M_PI * 2);
-    spin.duration = 0.95;
+    spin.duration = 1.1;
     spin.repeatCount = HUGE_VALF;
     [sweepLayer addAnimation:spin forKey:@"radialSweep"];
 
@@ -484,8 +514,8 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
         [self.cardView.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:20],
         [self.cardView.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-20],
 
-        [self.clockView.widthAnchor constraintEqualToConstant:44],
-        [self.clockView.heightAnchor constraintEqualToConstant:44],
+        [self.clockView.widthAnchor constraintEqualToConstant:52],
+        [self.clockView.heightAnchor constraintEqualToConstant:52],
         [self.clockView.centerXAnchor constraintEqualToAnchor:clockWrapper.centerXAnchor],
         [self.clockView.topAnchor constraintEqualToAnchor:clockWrapper.topAnchor],
         [self.clockView.bottomAnchor constraintEqualToAnchor:clockWrapper.bottomAnchor],
@@ -559,6 +589,19 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 
 #pragma mark - Steps
 
+- (void)animateStepTransition {
+    self.cardView.transform = CGAffineTransformMakeScale(0.96, 0.96);
+    [UIView transitionWithView:self.cardView
+                      duration:0.26
+                       options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                    animations:^{
+        [self.cardView layoutIfNeeded];
+    } completion:nil];
+    [UIView animateWithDuration:0.34 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.6 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+        self.cardView.transform = CGAffineTransformIdentity;
+    } completion:nil];
+}
+
 - (void)startInitialClockAutoLoad {
     [self.countdownTimer invalidate];
     self.countdownTimer = nil;
@@ -566,6 +609,8 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
     if (![self verifyEnvironmentIntegrity]) {
         exit(0);
     }
+
+    CFTimeInterval loadStart = CACurrentMediaTime();
 
     self.clockView.superview.hidden = NO;
     self.countdownPill.hidden = YES;
@@ -582,22 +627,26 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
     self.titleLabel.text = @"Đang tải...";
     self.messageLabel.hidden = YES;
 
-    [UIView animateWithDuration:0.3 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5 options:0 animations:^{
+    [UIView animateWithDuration:0.36 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.6 options:0 animations:^{
         self.cardView.alpha = 1;
         self.cardView.transform = CGAffineTransformIdentity;
     } completion:nil];
 
     [self fetchPublicIPWithCompletion:^(NSString * _Nullable ip) {
         self.resolvedIP = ip ?: @"";
-        if (self.resolvedIP.length == 0) {
-            exit(0);
-        }
-        NSString *savedKey = [[NSUserDefaults standardUserDefaults] stringForKey:kSavedServerKeyDefaultsKey];
-        if (self.autoLoadSavedKey && savedKey.length > 0 && self.resolvedUDID.length > 0) {
-            [self verifyAndUnlockWithKey:savedKey];
-        } else {
-            [self showDeviceIdentificationStep];
-        }
+        CFTimeInterval elapsed = CACurrentMediaTime() - loadStart;
+        NSTimeInterval remainingWait = MAX(0.0, 1.45 - elapsed);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remainingWait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (self.resolvedIP.length == 0) {
+                exit(0);
+            }
+            NSString *savedKey = [[NSUserDefaults standardUserDefaults] stringForKey:kSavedServerKeyDefaultsKey];
+            if (self.autoLoadSavedKey && savedKey.length > 0 && self.resolvedUDID.length > 0) {
+                [self verifyAndUnlockWithKey:savedKey];
+            } else {
+                [self showDeviceIdentificationStep];
+            }
+        });
     }];
 }
 
@@ -635,6 +684,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
         }];
         [self.actionsStack addArrangedSubview:getUDIDBtn];
     }
+    [self animateStepTransition];
 }
 
 - (void)showAlertStep {
@@ -658,6 +708,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
         [weakSelf showKeyInputStep];
     }];
     [self.actionsStack addArrangedSubview:enterBtn];
+    [self animateStepTransition];
 }
 
 - (void)showKeyInputStep {
@@ -681,6 +732,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
     }];
     [self.actionsStack addArrangedSubview:backBtn];
     [self.actionsStack addArrangedSubview:saveBtn];
+    [self animateStepTransition];
 
     [self.keyField becomeFirstResponder];
 }
@@ -870,7 +922,26 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
         : color;
     [btn setTitleColor:resolvedColor forState:UIControlStateNormal];
     __weak typeof(self) weakSelf = self;
+    __weak typeof(btn) weakBtn = btn;
     [btn addAction:[UIAction actionWithHandler:^(__kindof UIAction * _Nonnull action) {
+        [UIView animateWithDuration:0.1 animations:^{
+            weakBtn.transform = CGAffineTransformMakeScale(0.95, 0.95);
+            weakBtn.alpha = 0.7;
+        }];
+    }] forControlEvents:UIControlEventTouchDown];
+
+    [btn addAction:[UIAction actionWithHandler:^(__kindof UIAction * _Nonnull action) {
+        [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.65 initialSpringVelocity:0.8 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+            weakBtn.transform = CGAffineTransformIdentity;
+            weakBtn.alpha = 1.0;
+        } completion:nil];
+    }] forControlEvents:(UIControlEventTouchUpOutside | UIControlEventTouchCancel)];
+
+    [btn addAction:[UIAction actionWithHandler:^(__kindof UIAction * _Nonnull action) {
+        [UIView animateWithDuration:0.22 delay:0 usingSpringWithDamping:0.65 initialSpringVelocity:0.8 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+            weakBtn.transform = CGAffineTransformIdentity;
+            weakBtn.alpha = 1.0;
+        } completion:nil];
         [weakSelf triggerHaptic];
         if (handler) handler();
     }] forControlEvents:UIControlEventTouchUpInside];
