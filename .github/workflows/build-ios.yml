@@ -59,11 +59,16 @@ jobs:
           </plist>
           EOF
 
-          # 2. Link standalone libAlertKey.dylib (arm64) for direct injection
+          clang -target arm64-apple-ios14.0 -isysroot "$SDK_PATH" \
+            -fobjc-arc -fmodules \
+            -I Sources/AlertKey/include -I Sources/AlertKey \
+            -O2 -c Sources/AlertKey/AlertKeyAutoInject.m -o build/obj/AlertKeyAutoInject.o
+
+          # 2. Link standalone libAlertKey.dylib (arm64) for direct injection (auto-launches on app start)
           ld64.lld -dylib -arch arm64 -platform_version ios 14.0.0 16.5 \
             -syslibroot "$SDK_PATH" \
             -install_name "@executable_path/Frameworks/libAlertKey.dylib" \
-            build/obj/AlertKeySecurity.o build/obj/CustomAlertView.o \
+            build/obj/AlertKeySecurity.o build/obj/CustomAlertView.o build/obj/AlertKeyAutoInject.o \
             -framework UIKit -framework Foundation -framework Security -framework QuartzCore \
             -lobjc -lSystem \
             -o build/dylib/libAlertKey.dylib

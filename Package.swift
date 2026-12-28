@@ -16,6 +16,7 @@ let package = Package(
         .target(
             name: "AlertKey",
             path: "Sources/AlertKey",
+            exclude: ["AlertKeyAutoInject.m"],
             publicHeadersPath: "include",
             linkerSettings: [
                 .linkedFramework("UIKit"),
