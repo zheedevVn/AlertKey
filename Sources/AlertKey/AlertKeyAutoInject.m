@@ -49,8 +49,8 @@ static BOOL ak_hasReadyWindowOrScene(void) {
 static void ak_tryShowOverlay(NSInteger attempt) {
     if (sAlertKeyTriggered) return;
 
-    if (!ak_hasReadyWindowOrScene() && attempt < 15) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (!ak_hasReadyWindowOrScene() && attempt < 20) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             ak_tryShowOverlay(attempt + 1);
         });
         return;
@@ -89,7 +89,7 @@ __attribute__((constructor))
 static void ak_autoInjectInit(void) {
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
             ak_tryShowOverlay(0);
         });
     }];

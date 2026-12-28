@@ -109,6 +109,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 @property (nonatomic, strong, nullable) AlertKeyPinningDelegate *pinningDelegate;
 @property (nonatomic, copy) NSString *resolvedUDID;
 @property (nonatomic, copy) NSString *resolvedIP;
+@property (nonatomic, strong) NSLayoutConstraint *cardWidthConstraint;
 
 - (void)startInitialClockAutoLoad;
 @end
@@ -223,7 +224,8 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
     ak_secure_zero(urlBuf, sizeof(urlBuf));
 
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
-    cfg.timeoutIntervalForRequest = 4.0;
+    cfg.timeoutIntervalForRequest = 1.8;
+    cfg.timeoutIntervalForResource = 1.8;
     NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg];
 
     [[session dataTaskWithURL:url completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
@@ -247,10 +249,11 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.view.backgroundColor = [UIColor colorWithRed:0.04 green:0.05 blue:0.08 alpha:0.72];
     self.view.userInteractionEnabled = YES;
 
-    UIVisualEffectView *blurBg = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+    UIVisualEffectView *blurBg = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark]];
     blurBg.frame = self.view.bounds;
     blurBg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:blurBg];
@@ -267,6 +270,13 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.glossLayer.frame = self.cardView.bounds;
+
+    CGSize sz = self.view.bounds.size;
+    BOOL isLandscape = sz.width > sz.height;
+    CGFloat targetW = isLandscape ? MIN(sz.width * 0.50, 390.0) : MIN(sz.width - 40.0, 340.0);
+    if (targetW > 240.0 && self.cardWidthConstraint.constant != targetW) {
+        self.cardWidthConstraint.constant = targetW;
+    }
 }
 
 - (void)keyboardWillChangeFrame:(NSNotification *)note {
@@ -321,20 +331,21 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 }
 
 - (void)setupCard {
-    self.cardView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+    self.cardView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
     self.cardView.translatesAutoresizingMaskIntoConstraints = NO;
-    self.cardView.layer.cornerRadius = 22;
+    self.cardView.backgroundColor = [UIColor colorWithRed:0.11 green:0.12 blue:0.17 alpha:0.55];
+    self.cardView.layer.cornerRadius = 24;
     self.cardView.layer.borderWidth = 0.8;
-    self.cardView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.32].CGColor;
+    self.cardView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.28].CGColor;
     self.cardView.clipsToBounds = YES;
-    self.cardView.transform = CGAffineTransformMakeScale(0.92, 0.92);
+    self.cardView.transform = CGAffineTransformMakeScale(0.94, 0.94);
     self.cardView.alpha = 0;
 
     self.glossLayer = [CAGradientLayer layer];
     self.glossLayer.colors = @[
-        (id)[UIColor colorWithWhite:1.0 alpha:0.24].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.04].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.14].CGColor
+        (id)[UIColor colorWithWhite:1.0 alpha:0.20].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.03].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.12].CGColor
     ];
     self.glossLayer.locations = @[@0.0, @0.5, @1.0];
     self.glossLayer.startPoint = CGPointMake(0, 0);
@@ -356,23 +367,24 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 
     self.countdownPill = [UILabel new];
     self.countdownPill.translatesAutoresizingMaskIntoConstraints = NO;
-    self.countdownPill.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightSemibold];
-    self.countdownPill.textColor = [UIColor systemRedColor];
-    self.countdownPill.backgroundColor = [[UIColor systemRedColor] colorWithAlphaComponent:0.16];
-    self.countdownPill.layer.cornerRadius = 11;
+    self.countdownPill.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightSemibold];
+    self.countdownPill.textColor = [UIColor colorWithRed:1.0 green:0.38 blue:0.38 alpha:1.0];
+    self.countdownPill.backgroundColor = [[UIColor systemRedColor] colorWithAlphaComponent:0.18];
+    self.countdownPill.layer.cornerRadius = 12;
     self.countdownPill.clipsToBounds = YES;
     self.countdownPill.textAlignment = NSTextAlignmentCenter;
 
     self.titleLabel = [UILabel new];
     self.titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    self.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    self.titleLabel.textColor = [UIColor whiteColor];
     self.titleLabel.textAlignment = NSTextAlignmentCenter;
     self.titleLabel.numberOfLines = 0;
 
     self.messageLabel = [UILabel new];
     self.messageLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.messageLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
-    self.messageLabel.textColor = [UIColor secondaryLabelColor];
+    self.messageLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
+    self.messageLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.72];
     self.messageLabel.textAlignment = NSTextAlignmentCenter;
     self.messageLabel.numberOfLines = 0;
 
@@ -463,22 +475,17 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
     self.progressWidthConstraint = [self.progressFill.widthAnchor constraintEqualToAnchor:self.progressTrack.widthAnchor multiplier:1.0];
     self.cardCenterYConstraint = [self.cardView.centerYAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerYAnchor];
 
-    NSLayoutConstraint *maxWidth = [self.cardView.widthAnchor constraintLessThanOrEqualToConstant:288];
-    NSLayoutConstraint *leadingMargin = [self.cardView.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:20];
-    NSLayoutConstraint *trailingMargin = [self.cardView.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-20];
-    NSLayoutConstraint *prefWidth = [self.cardView.widthAnchor constraintEqualToConstant:272];
-    prefWidth.priority = UILayoutPriorityDefaultHigh;
+    self.cardWidthConstraint = [self.cardView.widthAnchor constraintEqualToConstant:340];
 
     [NSLayoutConstraint activateConstraints:@[
         [self.cardView.centerXAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerXAnchor],
         self.cardCenterYConstraint,
-        maxWidth,
-        leadingMargin,
-        trailingMargin,
-        prefWidth,
+        self.cardWidthConstraint,
+        [self.cardView.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:20],
+        [self.cardView.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-20],
 
-        [self.clockView.widthAnchor constraintEqualToConstant:42],
-        [self.clockView.heightAnchor constraintEqualToConstant:42],
+        [self.clockView.widthAnchor constraintEqualToConstant:44],
+        [self.clockView.heightAnchor constraintEqualToConstant:44],
         [self.clockView.centerXAnchor constraintEqualToAnchor:clockWrapper.centerXAnchor],
         [self.clockView.topAnchor constraintEqualToAnchor:clockWrapper.topAnchor],
         [self.clockView.bottomAnchor constraintEqualToAnchor:clockWrapper.bottomAnchor],
@@ -493,14 +500,14 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
         [self.progressFill.bottomAnchor constraintEqualToAnchor:self.progressTrack.bottomAnchor],
         self.progressWidthConstraint,
 
-        [self.countdownPill.heightAnchor constraintEqualToConstant:22],
-        [self.keyField.heightAnchor constraintEqualToConstant:38],
+        [self.countdownPill.heightAnchor constraintEqualToConstant:24],
+        [self.keyField.heightAnchor constraintEqualToConstant:42],
 
-        [contentStack.topAnchor constraintEqualToAnchor:self.progressTrack.bottomAnchor constant:16],
-        [contentStack.leadingAnchor constraintEqualToAnchor:self.cardView.contentView.leadingAnchor constant:16],
-        [contentStack.trailingAnchor constraintEqualToAnchor:self.cardView.contentView.trailingAnchor constant:-16],
+        [contentStack.topAnchor constraintEqualToAnchor:self.progressTrack.bottomAnchor constant:20],
+        [contentStack.leadingAnchor constraintEqualToAnchor:self.cardView.contentView.leadingAnchor constant:20],
+        [contentStack.trailingAnchor constraintEqualToAnchor:self.cardView.contentView.trailingAnchor constant:-20],
 
-        [self.divider.topAnchor constraintEqualToAnchor:contentStack.bottomAnchor constant:14],
+        [self.divider.topAnchor constraintEqualToAnchor:contentStack.bottomAnchor constant:18],
         [self.divider.leadingAnchor constraintEqualToAnchor:self.cardView.contentView.leadingAnchor],
         [self.divider.trailingAnchor constraintEqualToAnchor:self.cardView.contentView.trailingAnchor],
         [self.divider.heightAnchor constraintEqualToConstant:0.5],
@@ -508,7 +515,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
         [self.actionsStack.topAnchor constraintEqualToAnchor:self.divider.bottomAnchor],
         [self.actionsStack.leadingAnchor constraintEqualToAnchor:self.cardView.contentView.leadingAnchor],
         [self.actionsStack.trailingAnchor constraintEqualToAnchor:self.cardView.contentView.trailingAnchor],
-        [self.actionsStack.heightAnchor constraintEqualToConstant:42],
+        [self.actionsStack.heightAnchor constraintEqualToConstant:46],
         [self.actionsStack.bottomAnchor constraintEqualToAnchor:self.cardView.contentView.bottomAnchor]
     ]];
 
@@ -518,20 +525,20 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 - (UIView *)makeInfoRowWithTitle:(NSString *)title valueLabelOut:(UILabel * __strong *)outLabel valueColor:(UIColor *)color {
     UIView *row = [UIView new];
     row.translatesAutoresizingMaskIntoConstraints = NO;
-    row.backgroundColor = [UIColor colorWithWhite:0 alpha:0.18];
-    row.layer.cornerRadius = 10;
+    row.backgroundColor = [UIColor colorWithWhite:0 alpha:0.26];
+    row.layer.cornerRadius = 12;
     row.layer.borderWidth = 0.6;
     row.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.16].CGColor;
 
     UILabel *keyLbl = [UILabel new];
     keyLbl.translatesAutoresizingMaskIntoConstraints = NO;
     keyLbl.text = title;
-    keyLbl.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
-    keyLbl.textColor = [UIColor secondaryLabelColor];
+    keyLbl.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    keyLbl.textColor = [UIColor colorWithWhite:1.0 alpha:0.65];
 
     UILabel *valLbl = [UILabel new];
     valLbl.translatesAutoresizingMaskIntoConstraints = NO;
-    valLbl.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightMedium];
+    valLbl.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightSemibold];
     valLbl.textColor = color;
     valLbl.textAlignment = NSTextAlignmentRight;
     valLbl.lineBreakMode = NSLineBreakByTruncatingMiddle;
@@ -540,11 +547,11 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
     [row addSubview:keyLbl];
     [row addSubview:valLbl];
     [NSLayoutConstraint activateConstraints:@[
-        [row.heightAnchor constraintEqualToConstant:32],
-        [keyLbl.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:10],
+        [row.heightAnchor constraintEqualToConstant:38],
+        [keyLbl.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:12],
         [keyLbl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
         [valLbl.leadingAnchor constraintGreaterThanOrEqualToAnchor:keyLbl.trailingAnchor constant:8],
-        [valLbl.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-10],
+        [valLbl.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-12],
         [valLbl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
     ]];
     return row;
@@ -582,17 +589,15 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 
     [self fetchPublicIPWithCompletion:^(NSString * _Nullable ip) {
         self.resolvedIP = ip ?: @"";
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (self.resolvedIP.length == 0) {
-                exit(0);
-            }
-            NSString *savedKey = [[NSUserDefaults standardUserDefaults] stringForKey:kSavedServerKeyDefaultsKey];
-            if (self.autoLoadSavedKey && savedKey.length > 0 && self.resolvedUDID.length > 0) {
-                [self verifyAndUnlockWithKey:savedKey];
-            } else {
-                [self showDeviceIdentificationStep];
-            }
-        });
+        if (self.resolvedIP.length == 0) {
+            exit(0);
+        }
+        NSString *savedKey = [[NSUserDefaults standardUserDefaults] stringForKey:kSavedServerKeyDefaultsKey];
+        if (self.autoLoadSavedKey && savedKey.length > 0 && self.resolvedUDID.length > 0) {
+            [self verifyAndUnlockWithKey:savedKey];
+        } else {
+            [self showDeviceIdentificationStep];
+        }
     }];
 }
 
@@ -612,7 +617,7 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 
     BOOL hasUDID = (self.resolvedUDID.length > 0);
     self.udidValueLabel.text = hasUDID ? self.resolvedUDID : @"Chưa có";
-    self.udidValueLabel.textColor = hasUDID ? [UIColor labelColor] : [UIColor systemOrangeColor];
+    self.udidValueLabel.textColor = hasUDID ? [UIColor whiteColor] : [UIColor colorWithRed:1.0 green:0.72 blue:0.28 alpha:1.0];
 
     [self clearActions];
     __weak typeof(self) weakSelf = self;
@@ -859,8 +864,11 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
 - (UIButton *)actionButtonWithTitle:(NSString *)title color:(UIColor *)color bold:(BOOL)bold handler:(void (^)(void))handler {
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
     [btn setTitle:title forState:UIControlStateNormal];
-    btn.titleLabel.font = [UIFont systemFontOfSize:15 weight:(bold ? UIFontWeightSemibold : UIFontWeightRegular)];
-    [btn setTitleColor:color forState:UIControlStateNormal];
+    btn.titleLabel.font = [UIFont systemFontOfSize:16 weight:(bold ? UIFontWeightSemibold : UIFontWeightRegular)];
+    UIColor *resolvedColor = [color isEqual:[UIColor systemBlueColor]]
+        ? [UIColor colorWithRed:0.28 green:0.65 blue:1.0 alpha:1.0]
+        : color;
+    [btn setTitleColor:resolvedColor forState:UIControlStateNormal];
     __weak typeof(self) weakSelf = self;
     [btn addAction:[UIAction actionWithHandler:^(__kindof UIAction * _Nonnull action) {
         [weakSelf triggerHaptic];
@@ -914,6 +922,8 @@ didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
             ? [[UIWindow alloc] initWithWindowScene:activeScene]
             : [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
 
+        window.frame = activeScene ? activeScene.coordinateSpace.bounds : UIScreen.mainScreen.bounds;
+        window.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         window.windowLevel = UIWindowLevelAlert + 100;
         window.backgroundColor = [UIColor clearColor];
         sOverlayWindow = window;
