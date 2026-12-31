@@ -2,6 +2,10 @@
 
 Framework **Objective-C + Lõi C ẩn symbol (`UIKit` / `Security` / `CommonCrypto`)** cho iOS với giao diện **Kính bóng (Glossy Liquid Glass)**, phủ toàn màn hình chống chạm nhầm, hỗ trợ **chống gian lận UDID + IP**, **chống AI reverse / crack**, tự rung **Haptic**, hỗ trợ **màn hình Dọc & Ngang**, và tự động lấy Key từ **Clipboard**.
 
+## Preview
+
+![AlertKey Preview](assets/preview.png)
+
 ---
 
 ## Tính năng & Lớp bảo mật
